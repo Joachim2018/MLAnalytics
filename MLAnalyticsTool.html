@@ -1,0 +1,604 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Data Analytics & ML Tool</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacOSystemFont, 'Segoe UI', Roboto, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f7;
+            color: #1d1d1f;
+        }
+        h1, h2 {
+            color: #1d1d1f;
+        }
+        section {
+            background: white;
+            padding: 24px;
+            margin-bottom: 24px;
+            border-radius: 18px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        }
+        button {
+            background: #007aff;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            font-weight: 600;
+            margin: 8px 12px 8px 0;
+        }
+        button:hover {
+            background: #0062cc;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+        }
+        th, td {
+            padding: 10px;
+            border: 1px solid #e0e0e0;
+            text-align: left;
+        }
+        th {
+            background: #f0f0f0;
+            font-weight: 600;
+        }
+        .chart-container {
+            width: 100%;
+            max-width: 720px;
+            margin: 24px auto;
+            background: white;
+            padding: 16px;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+        }
+        #ml-results, #insights {
+            margin-top: 16px;
+            padding: 16px;
+            background: #f0f8ff;
+            border-radius: 12px;
+            border: 1px solid #cce5ff;
+        }
+        select, input[type="number"], input[type="text"] {
+            padding: 8px 12px;
+            border: 1px solid #d0d0d0;
+            border-radius: 8px;
+            margin: 8px 12px 8px 0;
+        }
+        .status {
+            margin: 12px 0;
+            font-weight: 500;
+            color: #0062cc;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Data Analytics & Simple ML Tool</h1>
+
+    <section id="upload-section">
+        <h2>1. Upload Your Data</h2>
+        <input type="file" id="file-input" accept=".csv, .xlsx">
+        <button onclick="loadFile()">Load File</button>
+        <div id="status" class="status"></div>
+    </section>
+
+    <section id="clean-section" style="display:none;">
+        <h2>2. Clean Data</h2>
+        <label>Outliers:</label>
+        <select id="outlier-method">
+            <option value="none">None</option>
+            <option value="zscore">Z-Score (3σ)</option>
+            <option value="iqr">IQR Method</option>
+        </select>
+        <label><input type="checkbox" id="normalize"> Normalize numerical columns</label>
+        <label><input type="checkbox" id="encode-categorical"> One-hot encode categories (limited)</label>
+        <br><br>
+        <button onclick="cleanData()">Clean & Prepare Data</button>
+        <table id="data-table"></table>
+    </section>
+
+    <section id="ml-section" style="display:none;">
+        <h2>3. Train Model</h2>
+        <label>Target (what to predict):</label>
+        <select id="target-column"></select><br><br>
+
+        <label>Test size (%):</label>
+        <input type="number" id="test-size" value="20" min="5" max="40"> %
+
+        <label>Model type:</label>
+        <select id="model-type">
+            <option value="regression">Regression (predict number)</option>
+            <option value="classification">Classification (predict category)</option>
+        </select><br><br>
+
+        <button onclick="trainModel()">Train Model</button>
+        <div id="ml-results"></div>
+        <button id="export-model-btn" style="display:none;" onclick="exportModel()">Export Model (browser format)</button>
+    </section>
+
+    <section id="analytics-section" style="display:none;">
+        <h2>4. Visualizations</h2>
+        <div id="charts"></div>
+        <button onclick="generatePDF()">Download Report (PDF)</button>
+    </section>
+
+    <section id="insights-section" style="display:none;">
+        <h2>Quick Insights</h2>
+        <div id="insights"></div>
+    </section>
+
+    <!-- Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.21.0/dist/tf.min.js"></script>
+
+    <script>
+        let rawData = [];
+        let cleanedData = [];
+        let headers = [];
+        let numericalCols = [];
+        let categoricalCols = [];
+        let model = null;
+        let X_train, y_train, X_test, y_test;
+        let chartInstances = [];
+
+        const status = document.getElementById('status');
+
+        // ────────────────────────────────────────────────
+        // 1. Load File
+        // ────────────────────────────────────────────────
+        function loadFile() {
+            const file = document.getElementById('file-input').files[0];
+            if (!file) return alert('Please select a file');
+
+            status.textContent = 'Loading...';
+            const reader = new FileReader();
+            reader.onload = e => {
+                const ext = file.name.split('.').pop().toLowerCase();
+                if (ext === 'csv') parseCSV(e.target.result);
+                else if (ext === 'xlsx') parseXLSX(e.target.result);
+                else alert('Only .csv and .xlsx supported');
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function parseCSV(buffer) {
+            const text = new TextDecoder().decode(buffer);
+            Papa.parse(text, {
+                header: true,
+                skipEmptyLines: true,
+                complete: results => {
+                    rawData = results.data.filter(row => Object.values(row).some(v => v !== ''));
+                    headers = results.meta.fields;
+                    prepareAfterLoad();
+                }
+            });
+        }
+
+        function parseXLSX(buffer) {
+            const wb = XLSX.read(buffer, { type: 'array' });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            rawData = XLSX.utils.sheet_to_json(ws, { header: 1 })
+                .slice(1)
+                .map(row => {
+                    let obj = {};
+                    headers.forEach((h, i) => obj[h] = row[i]);
+                    return obj;
+                })
+                .filter(row => Object.values(row).some(v => v !== undefined && v !== ''));
+            prepareAfterLoad();
+        }
+
+        function prepareAfterLoad() {
+            identifyColumnTypes();
+            displayData(rawData, 'data-table');
+            populateTargetSelect();
+            document.getElementById('clean-section').style.display = 'block';
+            status.textContent = `Loaded ${rawData.length} rows successfully ✓`;
+        }
+
+        function identifyColumnTypes() {
+            numericalCols = [];
+            categoricalCols = [];
+            if (!rawData.length) return;
+
+            headers.forEach(col => {
+                const sample = rawData.slice(0, Math.min(100, rawData.length)).map(r => r[col]);
+                const isNumeric = sample.every(v => v === '' || v === null || (!isNaN(v) && isFinite(Number(v))));
+                if (isNumeric) numericalCols.push(col);
+                else categoricalCols.push(col);
+            });
+        }
+
+        function populateTargetSelect() {
+            const sel = document.getElementById('target-column');
+            sel.innerHTML = '';
+            headers.forEach(h => {
+                const opt = document.createElement('option');
+                opt.value = h;
+                opt.text = h + (numericalCols.includes(h) ? ' (num)' : ' (cat)');
+                sel.appendChild(opt);
+            });
+        }
+
+        function displayData(dataset, tableId) {
+            const table = document.getElementById(tableId);
+            table.innerHTML = '';
+
+            const thead = document.createElement('thead');
+            const tr = document.createElement('tr');
+            headers.forEach(h => {
+                const th = document.createElement('th');
+                th.textContent = h;
+                tr.appendChild(th);
+            });
+            thead.appendChild(tr);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            dataset.slice(0, 30).forEach(row => {   // limit preview
+                const tr = document.createElement('tr');
+                headers.forEach(h => {
+                    const td = document.createElement('td');
+                    td.textContent = row[h] ?? '';
+                    tr.appendChild(td);
+                });
+                tbody.appendChild(tr);
+            });
+            table.appendChild(tbody);
+        }
+
+        // ────────────────────────────────────────────────
+        // 2. Clean Data
+        // ────────────────────────────────────────────────
+        function cleanData() {
+            cleanedData = _.cloneDeep(rawData);
+
+            // Remove rows with empty critical fields
+            cleanedData = cleanedData.filter(row =>
+                headers.every(h => row[h] !== '' && row[h] !== null && row[h] !== undefined)
+            );
+
+            // Convert numeric strings → numbers
+            numericalCols.forEach(col => {
+                cleanedData.forEach(row => {
+                    if (typeof row[col] === 'string' && row[col].trim() !== '') {
+                        row[col] = Number(row[col]);
+                    }
+                });
+            });
+
+            // Outlier removal (simple – removes whole row if any column is outlier)
+            const method = document.getElementById('outlier-method').value;
+            if (method !== 'none') {
+                numericalCols.forEach(col => {
+                    const vals = cleanedData.map(r => r[col]).filter(v => !isNaN(v));
+                    if (vals.length === 0) return;
+
+                    let lower, upper;
+                    if (method === 'zscore') {
+                        const mean = _.mean(vals);
+                        const std = Math.sqrt(_.mean(vals.map(v => (v - mean)**2))) || 1;
+                        lower = mean - 3 * std;
+                        upper = mean + 3 * std;
+                    } else { // iqr
+                        const sorted = [...vals].sort((a,b)=>a-b);
+                        const q1 = sorted[Math.floor(sorted.length * 0.25)];
+                        const q3 = sorted[Math.floor(sorted.length * 0.75)];
+                        const iqr = q3 - q1;
+                        lower = q1 - 1.5 * iqr;
+                        upper = q3 + 1.5 * iqr;
+                    }
+
+                    cleanedData = cleanedData.filter(r =>
+                        isNaN(r[col]) || (r[col] >= lower && r[col] <= upper)
+                    );
+                });
+            }
+
+            // Normalize numerical columns (0–1)
+            if (document.getElementById('normalize').checked) {
+                numericalCols.forEach(col => {
+                    const vals = cleanedData.map(r => r[col]).filter(v => !isNaN(v));
+                    const min = _.min(vals);
+                    const max = _.max(vals);
+                    if (max === min) return;
+                    cleanedData.forEach(r => {
+                        if (!isNaN(r[col])) r[col] = (r[col] - min) / (max - min);
+                    });
+                });
+            }
+
+            // One-hot encoding (simple, limited)
+            if (document.getElementById('encode-categorical').checked) {
+                categoricalCols.forEach(col => {
+                    const uniques = _.uniq(cleanedData.map(r => r[col])).filter(v => v);
+                    if (uniques.length <= 8) { // prevent explosion
+                        uniques.forEach(val => {
+                            const newCol = `${col}_${String(val).replace(/\W/g,'_')}`;
+                            headers.push(newCol);
+                            numericalCols.push(newCol);
+                            cleanedData.forEach(r => {
+                                r[newCol] = r[col] === val ? 1 : 0;
+                            });
+                        });
+                        // remove original
+                        headers = headers.filter(h => h !== col);
+                        cleanedData.forEach(r => delete r[col]);
+                        categoricalCols = categoricalCols.filter(c => c !== col);
+                    }
+                });
+            }
+
+            displayData(cleanedData, 'data-table');
+            generateAnalytics();
+            document.getElementById('analytics-section').style.display = 'block';
+            document.getElementById('insights-section').style.display = 'block';
+            document.getElementById('ml-section').style.display = 'block';
+        }
+
+        // ────────────────────────────────────────────────
+        // Analytics & Charts
+        // ────────────────────────────────────────────────
+        function generateAnalytics() {
+            const container = document.getElementById('charts');
+            container.innerHTML = '';
+
+            if (numericalCols.length === 0) {
+                container.innerHTML = '<p style="text-align:center">No numerical columns found for visualization.</p>';
+                return;
+            }
+
+            // ── Bar Chart (averages) ────────────────────────
+            const barDiv = document.createElement('div');
+            barDiv.className = 'chart-container';
+            const barCanvas = document.createElement('canvas');
+            barCanvas.id = 'barChart';
+            barDiv.appendChild(barCanvas);
+            container.appendChild(barDiv);
+
+            const avgValues = numericalCols.map(col => _.mean(cleanedData.map(r => Number(r[col]) || 0)));
+
+            chartInstances.push(new Chart(barCanvas, {
+                type: 'bar',
+                data: {
+                    labels: numericalCols,
+                    datasets: [{
+                        label: 'Average Value',
+                        data: avgValues,
+                        backgroundColor: 'rgba(54, 162, 235, 0.65)',
+                        borderColor: 'rgba(54, 162, 235, 1)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { title: { display: true, text: 'Average Values by Column' } },
+                    scales: { y: { beginAtZero: true } }
+                }
+            }));
+
+            // ── Scatter Plot (first two numerical columns) ──
+            if (numericalCols.length >= 2) {
+                const xCol = numericalCols[0];
+                const yCol = numericalCols[1];
+
+                const scatterDiv = document.createElement('div');
+                scatterDiv.className = 'chart-container';
+                const scatterCanvas = document.createElement('canvas');
+                scatterCanvas.id = 'scatterChart';
+                scatterDiv.appendChild(scatterCanvas);
+                container.appendChild(scatterDiv);
+
+                const scatterData = cleanedData.map(r => ({
+                    x: Number(r[xCol]) || 0,
+                    y: Number(r[yCol]) || 0
+                }));
+
+                chartInstances.push(new Chart(scatterCanvas, {
+                    type: 'scatter',
+                    data: {
+                        datasets: [{
+                            label: `${yCol} vs ${xCol}`,
+                            data: scatterData,
+                            backgroundColor: 'rgba(255, 99, 132, 0.6)',
+                            borderColor: 'rgba(255, 99, 132, 1)',
+                            pointRadius: 5
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: { title: { display: true, text: 'Scatter Plot' } },
+                        scales: {
+                            x: { title: { display: true, text: xCol } },
+                            y: { title: { display: true, text: yCol } }
+                        }
+                    }
+                }));
+            }
+
+            generateInsights(avgValues);
+        }
+
+        function generateInsights(averages) {
+            const div = document.getElementById('insights');
+            div.innerHTML = `<strong>Total rows:</strong> ${cleanedData.length}<br><br>`;
+
+            numericalCols.forEach((col, i) => {
+                div.innerHTML += `<strong>${col}:</strong> avg = ${averages[i]?.toFixed(2) ?? '—'}<br>`;
+            });
+        }
+
+        // ────────────────────────────────────────────────
+        // Train Model (now fully functional)
+        // ────────────────────────────────────────────────
+        async function trainModel() {
+            const target = document.getElementById('target-column').value;
+            const testPct = parseInt(document.getElementById('test-size').value) / 100;
+            const type = document.getElementById('model-type').value;
+
+            const isRegression = type === 'regression';
+            if (isRegression && !numericalCols.includes(target)) {
+                return alert('Target must be numeric for regression.');
+            }
+
+            const features = numericalCols.filter(c => c !== target);
+            if (features.length === 0) return alert('No features available.');
+
+            // Prepare data
+            const X = cleanedData.map(row => features.map(f => Number(row[f]) || 0));
+            const yRaw = cleanedData.map(row => row[target]);
+
+            // For classification → convert categories to numbers
+            let y = yRaw;
+            let classMap = null;
+            if (!isRegression) {
+                const unique = [...new Set(yRaw)];
+                classMap = Object.fromEntries(unique.map((v,i) => [v, i]));
+                y = yRaw.map(v => classMap[v]);
+            }
+
+            // Train / test split
+            const n = X.length;
+            const trainCount = Math.floor(n * (1 - testPct));
+            X_train = X.slice(0, trainCount);
+            y_train = y.slice(0, trainCount);
+            X_test  = X.slice(trainCount);
+            y_test  = y.slice(trainCount);
+
+            const X_train_tf = tf.tensor2d(X_train);
+            const y_train_tf = tf.tensor2d(isRegression ? y_train : y_train.map(v => [v]), [y_train.length, 1]);
+            const X_test_tf  = tf.tensor2d(X_test);
+
+            // Build model
+            model = tf.sequential();
+            model.add(tf.layers.dense({
+                units: 64,
+                activation: 'relu',
+                inputShape: [features.length]
+            }));
+            model.add(tf.layers.dense({
+                units: isRegression ? 1 : Object.keys(classMap || {}).length,
+                activation: isRegression ? 'linear' : 'softmax'
+            }));
+
+            model.compile({
+                optimizer: 'adam',
+                loss: isRegression ? 'meanSquaredError' : 'sparseCategoricalCrossentropy',
+                metrics: isRegression ? ['mae'] : ['accuracy']
+            });
+
+            const resultsDiv = document.getElementById('ml-results');
+            resultsDiv.innerHTML = '<p>Training... (50 epochs)</p>';
+
+            // Train
+            const history = await model.fit(X_train_tf, y_train_tf, {
+                epochs: 50,
+                validationSplit: 0.2,
+                callbacks: {
+                    onEpochEnd: (epoch, logs) => {
+                        if (epoch % 10 === 0) {
+                            resultsDiv.innerHTML += `<p>Epoch ${epoch}: loss = ${logs.loss?.toFixed(4)}, val_loss = ${logs.val_loss?.toFixed(4)}</p>`;
+                        }
+                    }
+                }
+            });
+
+            // Predict
+            const predsTensor = model.predict(X_test_tf);
+            const preds = isRegression ?
+                predsTensor.arraySync().flat() :
+                predsTensor.argMax(-1).arraySync();
+
+            // Show results
+            resultsDiv.innerHTML = `
+                <h3>Training Complete</h3>
+                <p><strong>Final loss:</strong> ${history.history.loss.slice(-1)[0]?.toFixed(4)}</p>
+                <p><strong>Final val loss:</strong> ${history.history.val_loss?.slice(-1)[0]?.toFixed(4) ?? '—'}</p>
+                ${!isRegression ? `<p><strong>Final accuracy:</strong> ${(history.history.val_accuracy?.slice(-1)[0] * 100 || 0).toFixed(1)}%</p>` : ''}
+                <h4>Test Predictions (${X_test.length} samples)</h4>
+                <table>
+                    <tr><th>Actual</th><th>Predicted</th></tr>
+                </table>`;
+
+            const table = resultsDiv.querySelector('table');
+            y_test.forEach((actual, i) => {
+                const tr = document.createElement('tr');
+                const td1 = document.createElement('td');
+                const td2 = document.createElement('td');
+
+                if (isRegression) {
+                    td1.textContent = actual.toFixed(3);
+                    td2.textContent = preds[i].toFixed(3);
+                } else {
+                    const reverseMap = Object.fromEntries(Object.entries(classMap).map(([k,v]) => [v,k]));
+                    td1.textContent = reverseMap[actual] ?? actual;
+                    td2.textContent = reverseMap[preds[i]] ?? preds[i];
+                }
+
+                tr.appendChild(td1);
+                tr.appendChild(td2);
+                table.appendChild(tr);
+            });
+
+            document.getElementById('export-model-btn').style.display = 'inline-block';
+        }
+
+        function exportModel() {
+            if (!model) return alert('No model trained yet.');
+            model.save('downloads://my-trained-model');
+            alert('Model saved! (Check your Downloads folder)');
+        }
+
+        // ────────────────────────────────────────────────
+        // PDF Export with Charts
+        // ────────────────────────────────────────────────
+        async function generatePDF() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            doc.setFontSize(18);
+            doc.text("Data Analysis Report", 20, 20);
+
+            doc.setFontSize(12);
+            doc.text(`Rows: ${cleanedData.length}    Columns: ${headers.length}`, 20, 30);
+
+            // Charts
+            let y = 45;
+            ['barChart', 'scatterChart'].forEach(id => {
+                const canvas = document.getElementById(id);
+                if (!canvas) return;
+                const imgData = canvas.toDataURL('image/png');
+                if (y > 240) {
+                    doc.addPage();
+                    y = 20;
+                }
+                doc.addImage(imgData, 'PNG', 15, y, 180, 100);
+                y += 110;
+            });
+
+            // Insights
+            if (y > 220) {
+                doc.addPage();
+                y = 20;
+            }
+            doc.text("Quick Insights:", 20, y);
+            y += 10;
+            const insightsText = document.getElementById('insights').innerText;
+            const lines = doc.splitTextToSize(insightsText, 170);
+            doc.text(lines, 20, y);
+
+            doc.save('data_report.pdf');
+        }
+    </script>
+</body>
+</html>
